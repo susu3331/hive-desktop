@@ -10,7 +10,7 @@ use std::thread;
 use std::time::Duration;
 use tauri::menu::{Menu, MenuItem, PredefinedMenuItem};
 use tauri::tray::{MouseButton, MouseButtonState, TrayIconBuilder, TrayIconEvent};
-use tauri::{AppHandle, Manager, State, WindowEvent};
+use tauri::{AppHandle, Emitter, Manager, State, WindowEvent};
 use tauri_plugin_autostart::ManagerExt as AutostartExt;
 use tauri_plugin_global_shortcut::{GlobalShortcutExt, Shortcut, ShortcutState};
 use tauri_plugin_notification::NotificationExt;
@@ -575,15 +575,48 @@ async fn check_app_update(app: AppHandle) -> Result<AppUpdateInfo, String> {
     }
 }
 
+#[derive(Clone, Serialize)]
+struct AppUpdateProgress {
+    phase: String,
+    downloaded: u64,
+    total: u64,
+}
+
 #[tauri::command]
 async fn install_app_update(app: AppHandle) -> Result<bool, String> {
     let updater = app.updater().map_err(|e| e.to_string())?;
     let update = updater.check().await.map_err(|e| e.to_string())?;
     if let Some(update) = update {
+        let downloaded = std::sync::Arc::new(std::sync::atomic::AtomicU64::new(0));
+        let downloaded_cb = downloaded.clone();
+        let app_cb = app.clone();
         let bytes = update
-            .download(|_, _| {}, || {})
+            .download(
+                move |chunk_len, total| {
+                    let current = downloaded_cb
+                        .fetch_add(chunk_len as u64, std::sync::atomic::Ordering::Relaxed)
+                        + chunk_len as u64;
+                    let _ = app_cb.emit(
+                        "app-update-progress",
+                        AppUpdateProgress {
+                            phase: "downloading".to_string(),
+                            downloaded: current,
+                            total: total.unwrap_or(0),
+                        },
+                    );
+                },
+                || {},
+            )
             .await
             .map_err(|e| e.to_string())?;
+        let _ = app.emit(
+            "app-update-progress",
+            AppUpdateProgress {
+                phase: "installing".to_string(),
+                downloaded: downloaded.load(std::sync::atomic::Ordering::Relaxed),
+                total: 0,
+            },
+        );
         update.install(bytes).map_err(|e| e.to_string())?;
         Ok(true)
     } else {

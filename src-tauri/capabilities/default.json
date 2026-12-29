@@ -5,6 +5,7 @@
   "windows": ["main", "float", "settings"],
   "permissions": [
     "core:default",
+    "core:event:default",
     "allow-get-device-config",
     "allow-sidecar-status",
     "allow-sidecar-version",
