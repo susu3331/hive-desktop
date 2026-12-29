@@ -1,0 +1,113 @@
+<!doctype html>
+<html lang="zh-CN">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1">
+<title>Hive 设备设置</title>
+<style>
+:root{color-scheme:dark;--bg:#0b0f14;--panel:#121820;--panel2:#171f29;--line:#26303c;--text:#e8eef6;--muted:#8d9aab;--accent:#ff7a59;--mint:#4fd1a5}
+*{box-sizing:border-box}body{margin:0;background:radial-gradient(900px 500px at 85% -10%,#1d2a38 0,transparent 60%),var(--bg);color:var(--text);font:13px/1.55 -apple-system,BlinkMacSystemFont,"Segoe UI",sans-serif}
+.wrap{padding:22px 22px 18px}.head{display:flex;align-items:center;gap:10px;margin-bottom:4px}.logo{width:30px;height:30px;border-radius:9px;background:#e8eef6;color:#0b0f14;display:grid;place-items:center;font-weight:800;font-size:12px}
+h1{font-size:16px;margin:0;letter-spacing:-.01em}.sub{color:var(--muted);font-size:11px;margin:2px 0 18px}
+.field{margin-bottom:12px}.field label{display:block;font-size:11px;color:var(--muted);margin-bottom:6px}.field input{width:100%;height:38px;border:1px solid var(--line);border-radius:11px;background:var(--panel);color:var(--text);padding:0 12px;outline:none;font-size:12px}.field input:focus{border-color:#516174;box-shadow:0 0 0 3px rgba(255,122,89,.12)}
+.hint{font-size:10.5px;color:var(--muted);margin-top:6px;line-height:1.6}.hint code{color:#c9d4e2;background:#1a2330;padding:1px 5px;border-radius:5px}
+.status{display:flex;align-items:center;gap:8px;border:1px solid var(--line);border-radius:12px;background:var(--panel);padding:10px 12px;margin:14px 0;font-size:11.5px}.dot{width:8px;height:8px;border-radius:50%;background:#5d6b7c}.dot.on{background:var(--mint);box-shadow:0 0 0 4px rgba(79,209,165,.12)}.status .grow{flex:1}.status button{border:1px solid var(--line);background:var(--panel2);color:var(--text);border-radius:8px;padding:5px 9px;font-size:10.5px;cursor:pointer}
+.actions{display:flex;gap:8px;margin-top:16px}.btn{height:38px;border-radius:11px;border:1px solid var(--line);background:var(--panel2);color:var(--text);padding:0 14px;font-size:12px;cursor:pointer}.btn.primary{background:var(--accent);border-color:var(--accent);color:#1b0d09;font-weight:650;flex:1}.btn:disabled{opacity:.55;cursor:default}
+.msg{min-height:18px;font-size:11px;margin-top:10px;color:var(--muted)}.msg.ok{color:var(--mint)}.msg.err{color:#ff8f8f}
+.foot{margin-top:16px;border-top:1px solid var(--line);padding-top:12px;font-size:10.5px;color:var(--muted);line-height:1.7}
+</style>
+</head>
+<body>
+<div class="wrap">
+  <div class="head"><div class="logo">H</div><div><h1>Hive 设备设置</h1></div></div>
+  <div class="sub">本地 sidecar 使用设备 Token 主动连接云端；保存后会自动重启 sidecar。</div>
+
+  <div class="field">
+    <label>云端地址</label>
+    <input id="server" placeholder="http://60.204.204.95" spellcheck="false">
+    <div class="hint">默认使用当前蜂巢地址；如果换服务器，改这里即可。</div>
+  </div>
+  <div class="field">
+    <label>设备 Token</label>
+    <input id="token" type="password" placeholder="在蜂巢「任务 → 设备节点」中创建后复制" spellcheck="false" autocomplete="off">
+    <div class="hint">Token 只保存在本机 <code>device.json</code>，不会上传到其他位置。</div>
+  </div>
+
+  <div class="status">
+    <span class="dot" id="dot"></span>
+    <span id="statusText">正在检查 sidecar…</span>
+    <span class="grow"></span>
+    <button onclick="refreshStatus()">刷新</button>
+  </div>
+  <div class="hint" id="sidecarVer" style="margin:-6px 0 12px">sidecar 版本：—</div>
+
+  <div class="actions">
+    <button class="btn primary" id="saveBtn" onclick="save()">保存并连接</button>
+    <button class="btn" onclick="restart()">重启 sidecar</button>
+    <button class="btn" id="updateBtn" onclick="checkUpdate()">检查更新</button>
+  </div>
+  <div class="msg" id="msg"></div>
+
+  <div class="foot">
+    下一步：把设备 Token 填到这里，托盘会常驻；主窗口关闭后仍在后台运行，右键托盘可显示悬浮窗或退出。<br>
+    支持动作：ping / system_info / echo / list_dir / read_file / write_file / screenshot，以及浏览器自动化动作。
+  </div>
+</div>
+<script>
+const core = window.__TAURI__ && window.__TAURI__.core;
+const $ = id => document.getElementById(id);
+async function invoke(cmd, args) {
+  if (!core || !core.invoke) throw new Error('当前页面没有 Tauri 运行环境');
+  return core.invoke(cmd, args || {});
+}
+async function load() {
+  try {
+    const cfg = await invoke('get_device_config');
+    if (cfg) { $('server').value = cfg.server || ''; $('token').value = cfg.token || ''; }
+    const ver = await invoke('sidecar_version');
+    $('sidecarVer').textContent = 'sidecar 版本：' + (ver || '未知');
+    await refreshStatus();
+  } catch (e) { setMsg(String(e), true); }
+}
+async function refreshStatus() {
+  try {
+    const on = await invoke('sidecar_status');
+    $('dot').classList.toggle('on', !!on);
+    $('statusText').textContent = on ? 'sidecar 运行中，正在连接云端' : 'sidecar 未运行';
+  } catch (e) {
+    $('dot').classList.remove('on');
+    $('statusText').textContent = '无法读取 sidecar 状态';
+  }
+}
+async function save() {
+  const server = $('server').value.trim();
+  const token = $('token').value.trim();
+  if (!token) { setMsg('请先填写设备 Token', true); return; }
+  $('saveBtn').disabled = true; setMsg('正在保存并启动 sidecar…');
+  try {
+    await invoke('save_device_config', { server, token });
+    await refreshStatus(); setMsg('已保存，sidecar 已启动', false, true);
+  } catch (e) { setMsg(String(e), true); }
+  finally { $('saveBtn').disabled = false; }
+}
+async function restart() {
+  setMsg('正在重启 sidecar…');
+  try { await invoke('restart_sidecar'); await refreshStatus(); setMsg('sidecar 已重启', false, true); }
+  catch (e) { setMsg(String(e), true); }
+}
+async function checkUpdate() {
+  const btn = $('updateBtn');
+  btn.disabled = true; setMsg('正在检查更新…');
+  try {
+    const r = await invoke('check_sidecar_update', { silent: false });
+    if (r && r.version) $('sidecarVer').textContent = 'sidecar 版本：' + r.version;
+    await refreshStatus();
+    setMsg((r && r.message) || '检查完成', false, true);
+  } catch (e) { setMsg(String(e), true); }
+  finally { btn.disabled = false; }
+}
+function setMsg(t, err, ok) { const el = $('msg'); el.textContent = t; el.className = 'msg' + (err ? ' err' : ok ? ' ok' : ''); }
+load();
+</script>
+</body>
+</html>

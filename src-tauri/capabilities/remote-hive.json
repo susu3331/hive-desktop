@@ -1,0 +1,29 @@
+{
+  "$schema": "../gen/schemas/remote-schema.json",
+  "identifier": "remote-hive",
+  "description": "Allow the Hive cloud web app to call desktop sidecar update commands",
+  "windows": ["main"],
+  "remote": {
+    "urls": ["http://60.204.204.95", "http://60.204.204.95/*"]
+  },
+  "permissions": [
+    "core:default",
+    "allow-get-device-config",
+    "allow-sidecar-status",
+    "allow-sidecar-version",
+    "allow-check-sidecar-update",
+    "allow-check-app-update",
+    "allow-install-app-update",
+    "allow-get-shortcuts",
+    "allow-save-shortcuts",
+    "allow-set-window-theme",
+    "allow-autostart-enabled",
+    "allow-set-autostart",
+    "allow-create-desktop-shortcut",
+    "allow-save-device-config",
+    "allow-restart-sidecar",
+    "allow-show-main-window",
+    "allow-main-ready",
+    "allow-hide-float-window"
+  ]
+}

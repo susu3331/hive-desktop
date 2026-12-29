@@ -1,0 +1,52 @@
+name: release
+
+on:
+  workflow_dispatch:
+  push:
+    tags:
+      - 'app-v*'
+
+jobs:
+  build-and-publish:
+    runs-on: windows-latest
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: Setup Node.js
+        uses: actions/setup-node@v4
+        with:
+          node-version: 22
+
+      - name: Setup Rust
+        uses: dtolnay/rust-toolchain@stable
+
+      - name: Setup Python
+        uses: actions/setup-python@v5
+        with:
+          python-version: '3.12'
+
+      - name: Install npm dependencies
+        run: npm install
+
+      - name: Build sidecar
+        shell: pwsh
+        run: |
+          cd sidecar
+          python -m pip install -r requirements.txt pyinstaller paramiko
+          python -m PyInstaller --clean --noconfirm device_agent.spec
+          if (!(Test-Path "dist/device_agent.exe")) { throw "device_agent.exe not found" }
+
+      - name: Build Tauri app
+        shell: pwsh
+        env:
+          TAURI_SIGNING_PRIVATE_KEY: ${{ secrets.TAURI_SIGNING_PRIVATE_KEY }}
+          TAURI_SIGNING_PRIVATE_KEY_PASSWORD: ''
+        run: npm run tauri build
+
+      - name: Publish to Hive server
+        shell: pwsh
+        env:
+          HIVE_SSH_HOST: ${{ secrets.HIVE_SSH_HOST }}
+          HIVE_SSH_USER: ${{ secrets.HIVE_SSH_USER }}
+          HIVE_SSH_PASSWORD: ${{ secrets.HIVE_SSH_PASSWORD }}
+        run: python scripts/publish_release.py

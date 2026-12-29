@@ -1,0 +1,11 @@
+{
+  "name": "hive-desktop",
+  "private": true,
+  "version": "0.1.4",
+  "scripts": {
+    "tauri": "tauri"
+  },
+  "devDependencies": {
+    "@tauri-apps/cli": "^2.0.0"
+  }
+}

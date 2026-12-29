@@ -1,0 +1,84 @@
+{
+  "$schema": "https://schema.tauri.app/config/2",
+  "productName": "Hive",
+  "version": "0.1.4",
+  "identifier": "com.hive.desktop",
+  "build": {
+    "frontendDist": "ui"
+  },
+  "app": {
+    "withGlobalTauri": true,
+    "windows": [
+      {
+        "label": "main",
+        "title": "Hive",
+        "url": "http://60.204.204.95/",
+        "width": 1120,
+        "height": 720,
+        "minWidth": 960,
+        "minHeight": 640,
+        "resizable": true,
+        "center": true,
+        "visible": false
+      },
+      {
+        "label": "float",
+        "title": "Hive \u6d6e\u7a97",
+        "url": "http://60.204.204.95/?mode=float",
+        "width": 360,
+        "height": 220,
+        "minWidth": 260,
+        "minHeight": 150,
+        "resizable": true,
+        "decorations": false,
+        "transparent": true,
+        "alwaysOnTop": true,
+        "skipTaskbar": true,
+        "visible": false
+      },
+      {
+        "label": "settings",
+        "title": "Hive \u8bbe\u5907\u8bbe\u7f6e",
+        "url": "settings.html",
+        "width": 520,
+        "height": 460,
+        "minWidth": 460,
+        "minHeight": 400,
+        "resizable": false,
+        "center": true,
+        "visible": false
+      }
+    ],
+    "security": {
+      "csp": null
+    }
+  },
+  "bundle": {
+    "active": true,
+    "targets": ["nsis"],
+    "createUpdaterArtifacts": true,
+    "icon": [
+      "icons/32x32.png",
+      "icons/128x128.png",
+      "icons/128x128@2x.png",
+      "icons/icon.ico"
+    ],
+    "resources": {
+      "../sidecar/device_agent.py": "sidecar/device_agent.py",
+      "../sidecar/policy.py": "sidecar/policy.py",
+      "../sidecar/dist/device_agent.exe": "sidecar/device_agent.exe"
+    }
+  },
+  "plugins": {
+    "updater": {
+      "pubkey": "dW50cnVzdGVkIGNvbW1lbnQ6IG1pbmlzaWduIHB1YmxpYyBrZXk6IEE3RjY5MEI0NTk4RDA5OTkKUldTWkNZMVp0SkQycHlGVTFrRUJWNm05OTcxd0Q5aHh0eHlsVXVXVkIxN0tHTmJYSHZhRUUrcXAK",
+      "endpoints": [
+        "http://60.204.204.95/desktop/latest.json"
+      ],
+      "dangerousInsecureTransportProtocol": true,
+      "windows": {
+        "installMode": "passive"
+      }
+    }
+  }
+}
