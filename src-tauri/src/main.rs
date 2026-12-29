@@ -4,6 +4,7 @@ use serde::{Deserialize, Serialize};
 use std::fs;
 use std::path::PathBuf;
 use std::process::{Child, Command, Stdio};
+use std::str::FromStr;
 use std::sync::Mutex;
 use std::thread;
 use std::time::Duration;
@@ -130,7 +131,14 @@ fn write_shortcuts(app: &AppHandle, cfg: &ShortcutConfig) -> Result<(), String> 
 }
 
 fn shortcut_matches(shortcut: &Shortcut, value: &str) -> bool {
-    !value.trim().is_empty() && shortcut.to_string().eq_ignore_ascii_case(value.trim())
+    let v = value.trim();
+    if v.is_empty() {
+        return false;
+    }
+    match Shortcut::from_str(v) {
+        Ok(parsed) => parsed.to_string().eq_ignore_ascii_case(&shortcut.to_string()),
+        Err(_) => false,
+    }
 }
 
 fn apply_shortcuts(app: &AppHandle, cfg: &ShortcutConfig) -> Result<(), String> {
