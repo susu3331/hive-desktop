@@ -11,7 +11,7 @@ use tauri::menu::{Menu, MenuItem, PredefinedMenuItem};
 use tauri::tray::{MouseButton, MouseButtonState, TrayIconBuilder, TrayIconEvent};
 use tauri::{AppHandle, Manager, State, WindowEvent};
 use tauri_plugin_autostart::ManagerExt as AutostartExt;
-use tauri_plugin_global_shortcut::{GlobalShortcutExt, ShortcutState};
+use tauri_plugin_global_shortcut::{GlobalShortcutExt, Shortcut, ShortcutState};
 use tauri_plugin_notification::NotificationExt;
 use tauri_plugin_updater::UpdaterExt;
 
@@ -32,6 +32,14 @@ struct ShortcutConfig {
     main: String,
     #[serde(default = "default_float_shortcut")]
     float: String,
+    #[serde(default = "default_true")]
+    main_enabled: bool,
+    #[serde(default = "default_true")]
+    float_enabled: bool,
+}
+
+fn default_true() -> bool {
+    true
 }
 
 fn default_main_shortcut() -> String {
@@ -47,6 +55,8 @@ impl Default for ShortcutConfig {
         Self {
             main: default_main_shortcut(),
             float: default_float_shortcut(),
+            main_enabled: true,
+            float_enabled: true,
         }
     }
 }
@@ -119,26 +129,22 @@ fn write_shortcuts(app: &AppHandle, cfg: &ShortcutConfig) -> Result<(), String> 
     .map_err(|e| e.to_string())
 }
 
+fn shortcut_matches(shortcut: &Shortcut, value: &str) -> bool {
+    !value.trim().is_empty() && shortcut.to_string().eq_ignore_ascii_case(value.trim())
+}
+
 fn apply_shortcuts(app: &AppHandle, cfg: &ShortcutConfig) -> Result<(), String> {
     let gs = app.global_shortcut();
     let _ = gs.unregister_all();
-    if !cfg.main.trim().is_empty() {
+    if cfg.main_enabled && !cfg.main.trim().is_empty() {
         let shortcut = cfg.main.trim().to_string();
-        gs.on_shortcut(shortcut.as_str(), |app, _, event| {
-            if event.state == ShortcutState::Pressed {
-                show_main(app);
-            }
-        })
-        .map_err(|e| format!("打开会话窗口快捷键无效: {e}"))?;
+        gs.register(shortcut.as_str())
+            .map_err(|e| format!("打开会话窗口快捷键无效: {e}"))?;
     }
-    if !cfg.float.trim().is_empty() {
+    if cfg.float_enabled && !cfg.float.trim().is_empty() {
         let shortcut = cfg.float.trim().to_string();
-        gs.on_shortcut(shortcut.as_str(), |app, _, event| {
-            if event.state == ShortcutState::Pressed {
-                toggle_float(app);
-            }
-        })
-        .map_err(|e| format!("开关悬浮窗快捷键无效: {e}"))?;
+        gs.register(shortcut.as_str())
+            .map_err(|e| format!("开关悬浮窗快捷键无效: {e}"))?;
     }
     Ok(())
 }
@@ -410,12 +416,14 @@ fn get_shortcuts(app: AppHandle) -> ShortcutConfig {
 }
 
 #[tauri::command]
-fn save_shortcuts(app: AppHandle, main: String, float: String) -> Result<ShortcutConfig, String> {
+fn save_shortcuts(app: AppHandle, cfg: ShortcutConfig) -> Result<ShortcutConfig, String> {
     let next = ShortcutConfig {
-        main: main.trim().to_string(),
-        float: float.trim().to_string(),
+        main: cfg.main.trim().to_string(),
+        float: cfg.float.trim().to_string(),
+        main_enabled: cfg.main_enabled,
+        float_enabled: cfg.float_enabled,
     };
-    if !next.main.is_empty() && next.main == next.float {
+    if next.main_enabled && next.float_enabled && !next.main.is_empty() && next.main == next.float {
         return Err("两个快捷键不能相同".to_string());
     }
     let old = read_shortcuts(&app);
@@ -577,8 +585,24 @@ async fn install_app_update(app: AppHandle) -> Result<bool, String> {
 
 fn show_main(app: &AppHandle) {
     if let Some(w) = app.get_webview_window("main") {
+        let _ = w.unminimize();
         let _ = w.show();
         let _ = w.set_focus();
+    }
+}
+
+fn toggle_main(app: &AppHandle) {
+    if let Some(w) = app.get_webview_window("main") {
+        let visible = w.is_visible().unwrap_or(false);
+        let minimized = w.is_minimized().unwrap_or(false);
+        let focused = w.is_focused().unwrap_or(false);
+        if visible && !minimized && focused {
+            let _ = w.hide();
+        } else {
+            let _ = w.unminimize();
+            let _ = w.show();
+            let _ = w.set_focus();
+        }
     }
 }
 
@@ -636,7 +660,21 @@ fn main() {
             show_main(app);
         }))
         .plugin(tauri_plugin_notification::init())
-        .plugin(tauri_plugin_global_shortcut::Builder::new().build())
+        .plugin(
+            tauri_plugin_global_shortcut::Builder::new()
+                .with_handler(|app, shortcut, event| {
+                    if event.state != ShortcutState::Pressed {
+                        return;
+                    }
+                    let cfg = read_shortcuts(app);
+                    if cfg.main_enabled && shortcut_matches(shortcut, &cfg.main) {
+                        toggle_main(app);
+                    } else if cfg.float_enabled && shortcut_matches(shortcut, &cfg.float) {
+                        toggle_float(app);
+                    }
+                })
+                .build(),
+        )
         .plugin(tauri_plugin_updater::Builder::new().build())
         .manage(SidecarState::default())
         .invoke_handler(tauri::generate_handler![
