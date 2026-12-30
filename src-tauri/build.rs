@@ -18,6 +18,17 @@ fn main() {
             "main_ready",
             "set_window_theme",
             "hide_float_window",
+            "get_float_config",
+            "set_float_config",
+            "reset_float_position",
+            "set_float_visible",
+            "sync_float_windows",
+            "float_click",
+            "float_hover_enter",
+            "float_hover_leave",
+            "float_restore_stack",
+            "float_status_changed",
+            "float_open_session",
         ]),
     );
     tauri_build::try_build(attributes).expect("failed to run tauri-build");
