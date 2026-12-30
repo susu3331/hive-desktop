@@ -26,13 +26,13 @@ struct SidecarState {
     child: Mutex<Option<Child>>,
 }
 
-const FLOAT_W: f64 = 220.0;
-const FLOAT_H: f64 = 88.0;
+const FLOAT_W: f64 = 72.0;
+const FLOAT_H: f64 = 170.0;
 const FLOAT_OFFSET: f64 = 10.0;
 const FLOAT_GAP: f64 = 10.0;
 const FLOAT_MARGIN: f64 = 10.0;
 const STRIP_W: f64 = 14.0;
-const STRIP_H: f64 = 110.0;
+const STRIP_H: f64 = 120.0;
 
 #[derive(Clone, Serialize, Deserialize)]
 struct FloatConfig {
@@ -723,7 +723,41 @@ async fn install_app_update(app: AppHandle) -> Result<bool, String> {
                 total: 0,
             },
         );
-        update.install(bytes).map_err(|e| e.to_string())?;
+        // 不走插件自带的 install：它在 tokio 线程里直接 process::exit(0)，
+        // 会让 WebView2 的 DLL 卸载卡死，表现为托盘残留、界面卡住、无法退出。
+        // 这里把安装包落盘，交给一个独立的 cmd 延时静默安装并重启，然后主线程干净退出。
+        let is_pe = bytes.len() > 2 && &bytes[0..2] == b"MZ";
+        if !is_pe {
+            update.install(bytes).map_err(|e| e.to_string())?;
+            return Ok(true);
+        }
+        let dir = std::env::temp_dir().join("hive-update");
+        fs::create_dir_all(&dir).map_err(|e| e.to_string())?;
+        let setup = dir.join(format!("Hive_{}_x64-setup.exe", update.version));
+        fs::write(&setup, &bytes).map_err(|e| e.to_string())?;
+        let script = format!(
+            "/C ping -n 4 127.0.0.1 >nul & start \"\" \"{}\" /S /R /UPDATE",
+            setup.display()
+        );
+        #[cfg(windows)]
+        {
+            use std::os::windows::process::CommandExt;
+            Command::new("cmd")
+                .args(["/C", &script])
+                .creation_flags(0x08000000)
+                .spawn()
+                .map_err(|e| e.to_string())?;
+        }
+        #[cfg(not(windows))]
+        {
+            let _ = &script;
+            update.install(bytes).map_err(|e| e.to_string())?;
+            return Ok(true);
+        }
+        let app2 = app.clone();
+        let _ = app.run_on_main_thread(move || {
+            app2.exit(0);
+        });
         Ok(true)
     } else {
         Ok(false)
@@ -885,6 +919,7 @@ fn create_float_session_window(app: &AppHandle, sid: &str, scale: f64) -> Result
         .resizable(false)
         .decorations(false)
         .transparent(true)
+        .shadow(false)
         .always_on_top(true)
         .skip_taskbar(true)
         .visible(false)
@@ -905,6 +940,7 @@ fn ensure_strip_window(app: &AppHandle, scale: f64) -> Result<(), String> {
         .resizable(false)
         .decorations(false)
         .transparent(true)
+        .shadow(false)
         .always_on_top(true)
         .skip_taskbar(true)
         .visible(false)
