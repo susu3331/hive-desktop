@@ -805,6 +805,9 @@ fn main_ready(app: AppHandle) {
 
 #[tauri::command]
 fn set_window_theme(window: tauri::Window, theme: String) -> Result<(), String> {
+    if window.label().starts_with("float") {
+        return Ok(());
+    }
     let t = if theme == "dark" {
         tauri::Theme::Dark
     } else {
@@ -899,7 +902,9 @@ fn ensure_float_window(app: &AppHandle, scale: f64) -> Result<(), String> {
         .skip_taskbar(true)
         .visible(false)
         .build()
-        .map(|_| ())
+        .map(|win| {
+            let _ = win.set_background_color(Some(tauri::webview::Color(0, 0, 0, 0)));
+        })
         .map_err(|e| e.to_string())
 }
 
@@ -1259,6 +1264,9 @@ fn main() {
             {
                 let scale = float_scale(app.handle());
                 let _ = ensure_float_window(app.handle(), scale);
+                if let Some(w) = app.get_webview_window("float") {
+                    let _ = w.set_background_color(Some(tauri::webview::Color(0, 0, 0, 0)));
+                }
             }
             let action_app = app.handle().clone();
             let _ = app.handle().notification().on_action(move |action| {
