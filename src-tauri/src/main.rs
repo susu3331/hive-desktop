@@ -827,7 +827,8 @@ fn monitor_size(app: &AppHandle) -> (f64, f64, f64) {
 
 fn float_scale(app: &AppHandle) -> f64 {
     let rt = app.state::<FloatRuntime>();
-    rt.config.lock().unwrap().scale.clamp(0.7, 1.5)
+    let v = rt.config.lock().unwrap().scale.clamp(0.7, 1.5);
+    v
 }
 
 fn float_capsule_labels(app: &AppHandle) -> Vec<String> {
