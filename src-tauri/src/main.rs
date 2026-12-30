@@ -1197,8 +1197,6 @@ fn float_status_changed(app: AppHandle, session_id: String, title: String, color
     let mut builder = app.notification().builder().id(nid).title("Hive").body(body);
     if cfg.sound {
         builder = builder.sound("Default");
-    } else {
-        builder = builder.silent();
     }
     let _ = builder.show();
 }
