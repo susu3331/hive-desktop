@@ -29,6 +29,8 @@
     "allow-set-float-visible",
     "allow-sync-float-windows",
     "allow-float-click",
+    "allow-float-set-state",
+    "allow-float-sync-sessions",
     "allow-float-hover-enter",
     "allow-float-hover-leave",
     "allow-float-restore-stack",
