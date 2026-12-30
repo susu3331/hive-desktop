@@ -27,12 +27,13 @@ struct SidecarState {
 }
 
 const FLOAT_W: f64 = 56.0;
-const FLOAT_H: f64 = 156.0;
+const FLOAT_H: f64 = 190.0;
 const FLOAT_OFFSET: f64 = 10.0;
 const FLOAT_GAP: f64 = 10.0;
+const FLOAT_GAP_CAP: f64 = 6.0;
 const FLOAT_MARGIN: f64 = 10.0;
-const STRIP_W: f64 = 14.0;
-const STRIP_H: f64 = 120.0;
+const STRIP_W: f64 = 12.0;
+const STRIP_H: f64 = 130.0;
 
 #[derive(Clone, Serialize, Deserialize)]
 struct FloatConfig {
@@ -985,24 +986,11 @@ fn layout_float(app: &AppHandle) {
 
     show_window(app, "float_strip", false);
     let mut placements: Vec<(String, f64, f64)> = Vec::new();
-    if mode == "expanded" {
-        let all: Vec<String> = labels.clone();
-        let cols = (((screen_w - 2.0 * FLOAT_MARGIN + FLOAT_GAP) / (w + FLOAT_GAP))
-            .floor()
-            .max(1.0)) as usize;
-        let rows = ((all.len() + cols - 1) / cols).max(1);
-        let total_w = cols as f64 * w + (cols as f64 - 1.0) * FLOAT_GAP;
-        let total_h = rows as f64 * h + (rows as f64 - 1.0) * FLOAT_GAP;
-        let start_x = (screen_w - total_w) / 2.0;
-        let start_y = (screen_h - total_h) / 2.0;
-        for (i, label) in all.iter().enumerate() {
-            let r = i / cols;
-            let c = i % cols;
-            placements.push((label.clone(), start_x + c as f64 * (w + FLOAT_GAP), start_y + r as f64 * (h + FLOAT_GAP)));
-        }
-    } else {
+    {
+        // 胶囊横向并排，紧贴展开时的原位（不再跳到屏幕中央、也不再互相叠压）
         let n = sessions.len() as f64;
-        let stack_w = w + n * FLOAT_OFFSET * scale;
+        let gap = FLOAT_GAP_CAP * scale;
+        let stack_w = w + n * (w + gap);
         let docked = rt.docked.load(Ordering::Relaxed) || rt.restored_from_strip.load(Ordering::Relaxed);
         let mut x = if docked {
             if cfg.edge == "left" { FLOAT_MARGIN } else { screen_w - stack_w - FLOAT_MARGIN }
@@ -1016,7 +1004,7 @@ fn layout_float(app: &AppHandle) {
         for (i, s) in sessions.iter().enumerate() {
             placements.push((
                 float_session_label(&s.id),
-                x + (i as f64 + 1.0) * FLOAT_OFFSET * scale,
+                x + (i as f64 + 1.0) * (w + gap),
                 y,
             ));
         }
@@ -1046,9 +1034,6 @@ fn set_float_mode(app: &AppHandle, mode: &str) {
     rt.strip_seq.fetch_add(1, Ordering::Relaxed);
     if mode == "strip" {
         rt.docked.store(true, Ordering::Relaxed);
-        rt.restored_from_strip.store(false, Ordering::Relaxed);
-    }
-    if mode == "expanded" {
         rt.restored_from_strip.store(false, Ordering::Relaxed);
     }
     layout_float(app);
@@ -1152,20 +1137,20 @@ async fn float_click(app: AppHandle, kind: String, session_id: String) {
         float_restore_stack(app);
         return;
     }
-    if mode == "stacked" {
-        set_float_mode(&app, "expanded");
-        return;
-    }
     rt.skip_blur.store(true, Ordering::Relaxed);
     let app2 = app.clone();
     thread::spawn(move || {
         thread::sleep(Duration::from_millis(600));
         app2.state::<FloatRuntime>().skip_blur.store(false, Ordering::Relaxed);
     });
+    // 点击胶囊 = 打开主应用：总览进工作台，会话胶囊直接跳到对应会话
     if kind == "overview" {
         show_main(&app);
     } else {
-        open_session_window(&app, &session_id);
+        show_main(&app);
+        if !session_id.is_empty() {
+            let _ = app.emit("hive-open-session", session_id);
+        }
     }
 }
 
@@ -1212,13 +1197,11 @@ fn float_restore_stack(app: AppHandle) {
 fn float_status_changed(app: AppHandle, session_id: String, title: String, color: String) {
     let rt = app.state::<FloatRuntime>();
     let mode = rt.mode.lock().unwrap().clone();
-    if mode != "expanded" {
-        if mode == "strip" {
-            rt.docked.store(true, Ordering::Relaxed);
-            set_float_mode(&app, "stacked");
-        }
-        schedule_strip(&app, 3000);
+    if mode == "strip" {
+        rt.docked.store(true, Ordering::Relaxed);
+        set_float_mode(&app, "stacked");
     }
+    schedule_strip(&app, 3000);
     let _ = app.emit("float-pop", ());
     let cfg = rt.config.lock().unwrap().clone();
     let nid = rt.notif_seq.fetch_add(1, Ordering::Relaxed) as i32;
@@ -1282,15 +1265,18 @@ fn any_float_focused(app: &AppHandle) -> bool {
 fn handle_float_blur(app: &AppHandle) {
     let rt = app.state::<FloatRuntime>();
     if rt.skip_blur.load(Ordering::Relaxed) { return; }
-    if *rt.mode.lock().unwrap() != "expanded" { return; }
+    if *rt.mode.lock().unwrap() == "strip" { return; }
     let app2 = app.clone();
     thread::spawn(move || {
         thread::sleep(Duration::from_millis(140));
         let rt = app2.state::<FloatRuntime>();
-        if *rt.mode.lock().unwrap() != "expanded" { return; }
+        if *rt.mode.lock().unwrap() == "strip" { return; }
         if any_float_focused(&app2) { return; }
-        set_float_mode(&app2, "stacked");
-        schedule_strip(&app2, 3000);
+        if rt.restored_from_strip.load(Ordering::Relaxed) {
+            set_float_mode(&app2, "strip");
+        } else {
+            schedule_strip(&app2, 3000);
+        }
     });
 }
 
