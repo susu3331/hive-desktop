@@ -1,7 +1,7 @@
 {
   "$schema": "https://schema.tauri.app/config/2",
   "productName": "Hive",
-  "version": "0.2.0",
+  "version": "0.2.1",
   "identifier": "com.hive.desktop",
   "build": {
     "frontendDist": "ui"
@@ -25,10 +25,10 @@
         "label": "float",
         "title": "Hive \u6d6e\u7a97",
         "url": "http://60.204.204.95/?mode=float&view=overview",
-        "width": 72,
-        "height": 170,
-        "minWidth": 56,
-        "minHeight": 120,
+        "width": 56,
+        "height": 156,
+        "minWidth": 44,
+        "minHeight": 110,
         "resizable": false,
         "decorations": false,
         "transparent": true,

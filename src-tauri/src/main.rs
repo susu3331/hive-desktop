@@ -26,8 +26,8 @@ struct SidecarState {
     child: Mutex<Option<Child>>,
 }
 
-const FLOAT_W: f64 = 72.0;
-const FLOAT_H: f64 = 170.0;
+const FLOAT_W: f64 = 56.0;
+const FLOAT_H: f64 = 156.0;
 const FLOAT_OFFSET: f64 = 10.0;
 const FLOAT_GAP: f64 = 10.0;
 const FLOAT_MARGIN: f64 = 10.0;
@@ -970,7 +970,6 @@ fn layout_float(app: &AppHandle) {
     }
 
     if mode == "strip" {
-        let _ = ensure_strip_window(app, scale);
         for label in &labels {
             show_window(app, label, false);
         }
@@ -1114,7 +1113,7 @@ fn reset_float_position(app: AppHandle) {
 }
 
 #[tauri::command]
-fn sync_float_windows(app: AppHandle, sessions: Vec<FloatSessionInput>) {
+async fn sync_float_windows(app: AppHandle, sessions: Vec<FloatSessionInput>) {
     let rt = app.state::<FloatRuntime>();
     let scale = float_scale(&app);
     let old_ids: Vec<String> = rt.sessions.lock().unwrap().iter().map(|s| s.id.clone()).collect();
@@ -1146,7 +1145,7 @@ fn sync_float_windows(app: AppHandle, sessions: Vec<FloatSessionInput>) {
 }
 
 #[tauri::command]
-fn float_click(app: AppHandle, kind: String, session_id: String) {
+async fn float_click(app: AppHandle, kind: String, session_id: String) {
     let rt = app.state::<FloatRuntime>();
     let mode = rt.mode.lock().unwrap().clone();
     if mode == "strip" {
@@ -1239,7 +1238,7 @@ fn float_status_changed(app: AppHandle, session_id: String, title: String, color
 }
 
 #[tauri::command]
-fn float_open_session(app: AppHandle, session_id: String) {
+async fn float_open_session(app: AppHandle, session_id: String) {
     open_session_window(&app, &session_id);
 }
 
@@ -1446,13 +1445,20 @@ fn main() {
                 let rt = app.state::<FloatRuntime>();
                 *rt.config.lock().unwrap() = read_float_config(app.handle());
             }
+            // 细长条窗口在这里预创建：layout_float 可能在同步命令里被调用，
+            // 而 Windows 下在同步命令/事件回调里创建 webview 会死锁。
+            {
+                let scale = float_scale(app.handle());
+                let _ = ensure_strip_window(app.handle(), scale);
+            }
             let action_app = app.handle().clone();
             let _ = app.handle().notification().on_action(move |action| {
                 if action.action_id() != "tap" { return; }
                 let sid = action.notification()
                     .and_then(|n| action_app.state::<FloatRuntime>().notif_map.lock().unwrap().get(&n.id()).cloned());
                 if let Some(sid) = sid {
-                    open_session_window(&action_app, &sid);
+                    let h = action_app.clone();
+                    std::thread::spawn(move || open_session_window(&h, &sid));
                 }
             });
             let _ = app.handle().plugin(tauri_plugin_autostart::init(
