@@ -736,6 +736,8 @@ async fn install_app_update(app: AppHandle) -> Result<bool, String> {
         fs::create_dir_all(&dir).map_err(|e| e.to_string())?;
         let setup = dir.join(format!("Hive_{}_x64-setup.exe", update.version));
         fs::write(&setup, &bytes).map_err(|e| e.to_string())?;
+        // 注意：cmd 不认 Rust 的 \" 转义，必须用 raw_arg 原样传命令行，
+        // 否则引号会被当成反斜杠，start 会去执行一个叫 "\" 的文件。
         let script = format!(
             "/C ping -n 4 127.0.0.1 >nul & start \"\" \"{}\" /S /R /UPDATE",
             setup.display()
@@ -744,7 +746,7 @@ async fn install_app_update(app: AppHandle) -> Result<bool, String> {
         {
             use std::os::windows::process::CommandExt;
             Command::new("cmd")
-                .args(["/C", &script])
+                .raw_arg(&script)
                 .creation_flags(0x08000000)
                 .spawn()
                 .map_err(|e| e.to_string())?;
