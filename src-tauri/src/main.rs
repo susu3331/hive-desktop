@@ -1340,7 +1340,7 @@ fn schedule_dock_check(app: &AppHandle) {
                 }
             }
         }
-    }
+    });
 }
 
 fn show_settings(app: &AppHandle) {
