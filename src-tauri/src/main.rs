@@ -28,9 +28,9 @@ struct SidecarState {
 
 const FLOAT_W: f64 = 56.0;
 const FLOAT_H: f64 = 190.0;
-const FLOAT_OFFSET: f64 = 10.0;
-const FLOAT_GAP: f64 = 10.0;
-const FLOAT_GAP_CAP: f64 = 6.0;
+const FLOAT_OFF: f64 = 11.0;
+const FLOAT_GAP: f64 = 6.0;
+const FLOAT_PAD: f64 = 6.0;
 const FLOAT_MARGIN: f64 = 10.0;
 const STRIP_W: f64 = 12.0;
 const STRIP_H: f64 = 130.0;
@@ -87,7 +87,7 @@ impl Default for FloatRuntime {
     fn default() -> Self {
         Self {
             config: Mutex::new(FloatConfig::default()),
-            mode: Mutex::new("stacked".to_string()),
+            mode: Mutex::new("strip".to_string()),
             visible: AtomicBool::new(false),
             docked: AtomicBool::new(false),
             restored_from_strip: AtomicBool::new(false),
@@ -868,78 +868,29 @@ fn float_scale(app: &AppHandle) -> f64 {
     v
 }
 
-fn float_capsule_labels(app: &AppHandle) -> Vec<String> {
-    let rt = app.state::<FloatRuntime>();
-    let mut labels = vec!["float".to_string()];
-    for s in rt.sessions.lock().unwrap().iter() {
-        labels.push(float_session_label(&s.id));
-    }
-    labels
-}
-
-fn place_window(app: &AppHandle, label: &str, x: f64, y: f64, w: f64, h: f64) {
-    if let Some(win) = app.get_webview_window(label) {
-        let _ = win.set_size(LogicalSize::new(w, h));
-        let _ = win.set_position(LogicalPosition::new(x, y));
+fn float_window_size(mode: &str, n: usize, scale: f64) -> (f64, f64) {
+    let pad = FLOAT_PAD * scale;
+    let h = FLOAT_H * scale + pad * 2.0;
+    match mode {
+        "strip" => (STRIP_W * scale + pad * 2.0, STRIP_H * scale + pad * 2.0),
+        "deck" => (FLOAT_W * scale + n as f64 * FLOAT_OFF * scale + pad * 2.0, h),
+        _ => (
+            FLOAT_W * scale * (n as f64 + 1.0) + FLOAT_GAP * scale * n as f64 + pad * 2.0,
+            h,
+        ),
     }
 }
 
-fn show_window(app: &AppHandle, label: &str, show: bool) {
-    if let Some(win) = app.get_webview_window(label) {
-        if show {
-            let _ = win.show();
-        } else {
-            let _ = win.hide();
-        }
-    }
-}
-
-fn record_positions(app: &AppHandle, labels: &[String]) {
-    let rt = app.state::<FloatRuntime>();
-    let mut map = rt.positions.lock().unwrap();
-    for label in labels {
-        if let Some(win) = app.get_webview_window(label) {
-            if let Ok(pos) = win.outer_position() {
-                map.insert(label.clone(), (pos.x, pos.y));
-            }
-        }
-    }
-}
-
-fn create_float_session_window(app: &AppHandle, sid: &str, scale: f64) -> Result<(), String> {
-    let label = float_session_label(sid);
-    if app.get_webview_window(&label).is_some() {
+fn ensure_float_window(app: &AppHandle, scale: f64) -> Result<(), String> {
+    if app.get_webview_window("float").is_some() {
         return Ok(());
     }
-    let url = format!(
-        "http://60.204.204.95/?mode=float&view=session&session={}",
-        url_encode(sid)
-    );
-    let parsed = tauri::Url::parse(&url).map_err(|e| e.to_string())?;
-    WebviewWindowBuilder::new(app, label.as_str(), WebviewUrl::External(parsed))
-        .title("Hive 会话")
-        .inner_size(FLOAT_W * scale, FLOAT_H * scale)
-        .resizable(false)
-        .decorations(false)
-        .transparent(true)
-        .shadow(false)
-        .always_on_top(true)
-        .skip_taskbar(true)
-        .visible(false)
-        .build()
-        .map(|_| ())
-        .map_err(|e| e.to_string())
-}
-
-fn ensure_strip_window(app: &AppHandle, scale: f64) -> Result<(), String> {
-    if app.get_webview_window("float_strip").is_some() {
-        return Ok(());
-    }
-    let url = "http://60.204.204.95/?mode=float&view=strip";
+    let url = "http://60.204.204.95/?mode=float";
     let parsed = tauri::Url::parse(url).map_err(|e| e.to_string())?;
-    WebviewWindowBuilder::new(app, "float_strip", WebviewUrl::External(parsed))
+    let (w, h) = float_window_size("strip", 0, scale);
+    WebviewWindowBuilder::new(app, "float", WebviewUrl::External(parsed))
         .title("Hive")
-        .inner_size(STRIP_W * scale, STRIP_H * scale)
+        .inner_size(w, h)
         .resizable(false)
         .decorations(false)
         .transparent(true)
@@ -955,88 +906,55 @@ fn ensure_strip_window(app: &AppHandle, scale: f64) -> Result<(), String> {
 fn layout_float(app: &AppHandle) {
     let rt = app.state::<FloatRuntime>();
     let visible = rt.visible.load(Ordering::Relaxed);
+    let win = match app.get_webview_window("float") {
+        Some(w) => w,
+        None => return,
+    };
+    if !visible {
+        let _ = win.hide();
+        return;
+    }
     let mode = rt.mode.lock().unwrap().clone();
     let cfg = rt.config.lock().unwrap().clone();
-    let sessions = rt.sessions.lock().unwrap().clone();
-    let labels = float_capsule_labels(app);
+    let n = rt.sessions.lock().unwrap().len();
     let scale = cfg.scale.clamp(0.7, 1.5);
-    let w = FLOAT_W * scale;
-    let h = FLOAT_H * scale;
+    let (w, h) = float_window_size(&mode, n, scale);
     let (screen_w, screen_h, _sf) = monitor_size(app);
-
-    if !visible {
-        for label in &labels {
-            show_window(app, label, false);
-        }
-        show_window(app, "float_strip", false);
-        return;
-    }
-
-    if mode == "strip" {
-        for label in &labels {
-            show_window(app, label, false);
-        }
-        let sw = STRIP_W * scale;
-        let sh = STRIP_H * scale;
-        let edge = if cfg.edge == "left" { "left" } else { "right" };
-        let x = if edge == "left" { 0.0 } else { screen_w - sw };
-        let y = cfg.y.unwrap_or((screen_h - sh) / 2.0).clamp(0.0, (screen_h - sh).max(0.0));
-        place_window(app, "float_strip", x, y, sw, sh);
-        show_window(app, "float_strip", true);
-        return;
-    }
-
-    show_window(app, "float_strip", false);
-    let mut placements: Vec<(String, f64, f64)> = Vec::new();
-    {
-        // 胶囊横向并排，紧贴展开时的原位（不再跳到屏幕中央、也不再互相叠压）
-        let n = sessions.len() as f64;
-        let gap = FLOAT_GAP_CAP * scale;
-        let stack_w = w + n * (w + gap);
-        let docked = rt.docked.load(Ordering::Relaxed) || rt.restored_from_strip.load(Ordering::Relaxed);
-        let mut x = if docked {
-            if cfg.edge == "left" { FLOAT_MARGIN } else { screen_w - stack_w - FLOAT_MARGIN }
+    let docked = rt.docked.load(Ordering::Relaxed);
+    let mut x = if docked {
+        if cfg.edge == "left" {
+            FLOAT_MARGIN
         } else {
-            cfg.x.unwrap_or((screen_w - stack_w) / 2.0)
-        };
-        let mut y = cfg.y.unwrap_or((screen_h - h) / 2.0);
-        x = x.clamp(0.0, (screen_w - stack_w).max(0.0));
-        y = y.clamp(0.0, (screen_h - h).max(0.0));
-        placements.push(("float".to_string(), x, y));
-        for (i, s) in sessions.iter().enumerate() {
-            placements.push((
-                float_session_label(&s.id),
-                x + (i as f64 + 1.0) * (w + gap),
-                y,
-            ));
+            (screen_w - w - FLOAT_MARGIN).max(0.0)
         }
-    }
-
+    } else {
+        cfg.x.unwrap_or(((screen_w - w) / 2.0).max(0.0))
+    };
+    let mut y = cfg.y.unwrap_or(((screen_h - h) / 2.0).max(0.0));
+    x = x.clamp(0.0, (screen_w - w).max(0.0));
+    y = y.clamp(0.0, (screen_h - h).max(0.0));
     rt.syncing.store(true, Ordering::Relaxed);
-    for (label, x, y) in &placements {
-        place_window(app, label, *x, *y, w, h);
-    }
-    for (label, _, _) in &placements {
-        show_window(app, label, true);
-    }
-    if let Some(win) = app.get_webview_window("float") {
-        let _ = win.show();
-    }
-    record_positions(app, &labels);
+    let _ = win.set_size(LogicalSize::new(w, h));
+    let _ = win.set_position(LogicalPosition::new(x, y));
+    let _ = win.show();
     let app2 = app.clone();
     thread::spawn(move || {
-        thread::sleep(Duration::from_millis(120));
+        thread::sleep(Duration::from_millis(160));
         app2.state::<FloatRuntime>().syncing.store(false, Ordering::Relaxed);
     });
 }
 
 fn set_float_mode(app: &AppHandle, mode: &str) {
     let rt = app.state::<FloatRuntime>();
-    *rt.mode.lock().unwrap() = mode.to_string();
-    rt.strip_seq.fetch_add(1, Ordering::Relaxed);
+    {
+        let mut m = rt.mode.lock().unwrap();
+        if *m == mode {
+            return;
+        }
+        *m = mode.to_string();
+    }
     if mode == "strip" {
         rt.docked.store(true, Ordering::Relaxed);
-        rt.restored_from_strip.store(false, Ordering::Relaxed);
     }
     layout_float(app);
 }
@@ -1050,7 +968,7 @@ fn schedule_strip(app: &AppHandle, ms: u64) {
         let rt = app2.state::<FloatRuntime>();
         if rt.strip_seq.load(Ordering::Relaxed) != seq { return; }
         if !rt.visible.load(Ordering::Relaxed) { return; }
-        if *rt.mode.lock().unwrap() != "stacked" { return; }
+        if *rt.mode.lock().unwrap() != "deck" { return; }
         set_float_mode(&app2, "strip");
     });
 }
@@ -1058,7 +976,6 @@ fn schedule_strip(app: &AppHandle, ms: u64) {
 fn set_float_visible_inner(app: &AppHandle, visible: bool) {
     let rt = app.state::<FloatRuntime>();
     rt.visible.store(visible, Ordering::Relaxed);
-    rt.strip_seq.fetch_add(1, Ordering::Relaxed);
     layout_float(app);
 }
 
@@ -1093,52 +1010,40 @@ fn reset_float_position(app: AppHandle) {
         cfg.y = None;
         save_float_config(&app, &cfg);
     }
-    rt.docked.store(false, Ordering::Relaxed);
+    rt.docked.store(true, Ordering::Relaxed);
     rt.restored_from_strip.store(false, Ordering::Relaxed);
-    *rt.mode.lock().unwrap() = "stacked".to_string();
+    *rt.mode.lock().unwrap() = "strip".to_string();
     layout_float(&app);
 }
 
 #[tauri::command]
-async fn sync_float_windows(app: AppHandle, sessions: Vec<FloatSessionInput>) {
-    let rt = app.state::<FloatRuntime>();
-    let scale = float_scale(&app);
-    let old_ids: Vec<String> = rt.sessions.lock().unwrap().iter().map(|s| s.id.clone()).collect();
-    let new_ids: Vec<String> = sessions.iter().map(|s| s.id.clone()).collect();
-    let changed = old_ids != new_ids;
-    if changed {
-        for s in &sessions {
-            if let Err(e) = create_float_session_window(&app, &s.id, scale) {
-                eprintln!("[hive] create float session window failed: {e}");
-            }
-        }
-        let desired: HashSet<String> = sessions.iter().map(|s| float_session_label(&s.id)).collect();
-        let existing: Vec<String> = app.webview_windows().keys()
-            .filter(|l| l.starts_with("float_s_"))
-            .cloned()
-            .collect();
-        for label in existing {
-            if !desired.contains(&label) {
-                if let Some(win) = app.get_webview_window(&label) {
-                    let _ = win.close();
-                }
-            }
-        }
-        *rt.sessions.lock().unwrap() = sessions;
+fn float_set_state(app: AppHandle, state: String) {
+    match state.as_str() {
+        "strip" | "deck" | "expand" => {}
+        _ => return,
     }
+    let rt = app.state::<FloatRuntime>();
+    if state == "deck" && *rt.mode.lock().unwrap() == "strip" {
+        rt.restored_from_strip.store(true, Ordering::Relaxed);
+    }
+    set_float_mode(&app, state.as_str());
+}
+
+#[tauri::command]
+fn float_sync_sessions(app: AppHandle, sessions: Vec<FloatSessionInput>) {
+    let rt = app.state::<FloatRuntime>();
+    let old: Vec<String> = rt.sessions.lock().unwrap().iter().map(|s| s.id.clone()).collect();
+    let new: Vec<String> = sessions.iter().map(|s| s.id.clone()).collect();
+    let changed = old != new;
+    *rt.sessions.lock().unwrap() = sessions;
     if changed && rt.visible.load(Ordering::Relaxed) {
         layout_float(&app);
     }
 }
 
 #[tauri::command]
-async fn float_click(app: AppHandle, kind: String, session_id: String) {
+fn float_click(app: AppHandle, kind: String, session_id: String) {
     let rt = app.state::<FloatRuntime>();
-    let mode = rt.mode.lock().unwrap().clone();
-    if mode == "strip" {
-        float_restore_stack(app);
-        return;
-    }
     rt.skip_blur.store(true, Ordering::Relaxed);
     let app2 = app.clone();
     thread::spawn(move || {
@@ -1156,44 +1061,6 @@ async fn float_click(app: AppHandle, kind: String, session_id: String) {
     }
 }
 
-#[tauri::command]
-fn float_hover_enter(app: AppHandle) {
-    let rt = app.state::<FloatRuntime>();
-    rt.hover_count.fetch_add(1, Ordering::Relaxed);
-    rt.hover_seq.fetch_add(1, Ordering::Relaxed);
-    rt.strip_seq.fetch_add(1, Ordering::Relaxed);
-}
-
-#[tauri::command]
-fn float_hover_leave(app: AppHandle) {
-    let rt = app.state::<FloatRuntime>();
-    let cur = rt.hover_count.load(Ordering::Relaxed);
-    if cur > 0 {
-        let _ = rt.hover_count.fetch_sub(1, Ordering::Relaxed);
-    }
-    let seq = rt.hover_seq.fetch_add(1, Ordering::Relaxed) + 1;
-    let app2 = app.clone();
-    thread::spawn(move || {
-        thread::sleep(Duration::from_millis(260));
-        let rt = app2.state::<FloatRuntime>();
-        if rt.hover_seq.load(Ordering::Relaxed) != seq { return; }
-        if rt.hover_count.load(Ordering::Relaxed) > 0 { return; }
-        if *rt.mode.lock().unwrap() != "stacked" { return; }
-        if !rt.restored_from_strip.load(Ordering::Relaxed) { return; }
-        set_float_mode(&app2, "strip");
-    });
-}
-
-#[tauri::command]
-fn float_restore_stack(app: AppHandle) {
-    let rt = app.state::<FloatRuntime>();
-    if *rt.mode.lock().unwrap() == "strip" {
-        rt.restored_from_strip.store(true, Ordering::Relaxed);
-        rt.docked.store(true, Ordering::Relaxed);
-        set_float_mode(&app, "stacked");
-        rt.restored_from_strip.store(true, Ordering::Relaxed);
-    }
-}
 
 #[tauri::command]
 fn float_status_changed(app: AppHandle, session_id: String, title: String, color: String) {
@@ -1201,7 +1068,7 @@ fn float_status_changed(app: AppHandle, session_id: String, title: String, color
     let mode = rt.mode.lock().unwrap().clone();
     if mode == "strip" {
         rt.docked.store(true, Ordering::Relaxed);
-        set_float_mode(&app, "stacked");
+        set_float_mode(&app, "deck");
     }
     schedule_strip(&app, 3000);
     let _ = app.emit("float-pop", ());
@@ -1254,14 +1121,9 @@ fn open_session_window(app: &AppHandle, sid: &str) {
 }
 
 fn any_float_focused(app: &AppHandle) -> bool {
-    for label in float_capsule_labels(app) {
-        if let Some(win) = app.get_webview_window(&label) {
-            if win.is_focused().unwrap_or(false) {
-                return true;
-            }
-        }
-    }
-    false
+    app.get_webview_window("float")
+        .map(|w| w.is_focused().unwrap_or(false))
+        .unwrap_or(false)
 }
 
 fn handle_float_blur(app: &AppHandle) {
@@ -1274,50 +1136,24 @@ fn handle_float_blur(app: &AppHandle) {
         let rt = app2.state::<FloatRuntime>();
         if *rt.mode.lock().unwrap() == "strip" { return; }
         if any_float_focused(&app2) { return; }
-        if rt.restored_from_strip.load(Ordering::Relaxed) {
-            set_float_mode(&app2, "strip");
-        } else {
-            schedule_strip(&app2, 3000);
-        }
+        set_float_mode(&app2, "strip");
     });
 }
 
-fn handle_float_moved(app: &AppHandle, label: &str, pos: PhysicalPosition<i32>) {
-    if !is_float_capsule_label(label) { return; }
+fn handle_float_moved(app: &AppHandle, _label: &str, pos: PhysicalPosition<i32>) {
     let rt = app.state::<FloatRuntime>();
     if rt.syncing.load(Ordering::Relaxed) { return; }
-    let old = {
-        let mut map = rt.positions.lock().unwrap();
-        let old = map.get(label).copied();
-        map.insert(label.to_string(), (pos.x, pos.y));
-        old
-    };
-    if let Some((ox, oy)) = old {
-        let dx = pos.x - ox;
-        let dy = pos.y - oy;
-        if dx != 0 || dy != 0 {
-            let others: Vec<(String, i32, i32)> = {
-                let map = rt.positions.lock().unwrap();
-                map.iter()
-                    .filter(|(k, _)| k.as_str() != label)
-                    .map(|(k, (x, y))| (k.clone(), *x, *y))
-                    .collect()
-            };
-            for (other, x, y) in others {
-                let nx = x + dx;
-                let ny = y + dy;
-                rt.positions.lock().unwrap().insert(other.clone(), (nx, ny));
-                if let Some(win) = app.get_webview_window(&other) {
-                    let _ = win.set_position(PhysicalPosition::new(nx, ny));
-                }
-            }
-        }
+    let (_sw, screen_h, sf) = monitor_size(app);
+    let x = pos.x as f64 / sf;
+    let y = pos.y as f64 / sf;
+    {
+        let mut cfg = rt.config.lock().unwrap();
+        let max_y = (screen_h - FLOAT_H * cfg.scale).max(0.0);
+        cfg.x = Some(x);
+        cfg.y = Some(y.clamp(0.0, max_y));
+        save_float_config(app, &cfg);
     }
-    schedule_dock_check(app);
-}
-
-fn schedule_dock_check(app: &AppHandle) {
-    let rt = app.state::<FloatRuntime>();
+    rt.docked.store(false, Ordering::Relaxed);
     let seq = rt.drag_seq.fetch_add(1, Ordering::Relaxed) + 1;
     let app2 = app.clone();
     thread::spawn(move || {
@@ -1325,23 +1161,18 @@ fn schedule_dock_check(app: &AppHandle) {
         let rt = app2.state::<FloatRuntime>();
         if rt.drag_seq.load(Ordering::Relaxed) != seq { return; }
         if !rt.visible.load(Ordering::Relaxed) { return; }
-        if *rt.mode.lock().unwrap() == "strip" { return; }
-        let (screen_w, screen_h, sf) = monitor_size(&app2);
-        let mut min_x = f64::MAX;
-        let mut max_x = f64::MIN;
-        for label in float_capsule_labels(&app2) {
-            if let Some(win) = app2.get_webview_window(&label) {
-                if let (Ok(pos), Ok(size)) = (win.outer_position(), win.outer_size()) {
-                    min_x = min_x.min(pos.x as f64 / sf);
-                    max_x = max_x.max((pos.x as f64 + size.width as f64) / sf);
-                }
-            }
-        }
-        if min_x == f64::MAX { return; }
+        let (screen_w, _sh, sf) = monitor_size(&app2);
+        let (win_x, w) = match app2.get_webview_window("float") {
+            Some(win) => match (win.outer_position(), win.outer_size()) {
+                (Ok(p), Ok(s)) => (p.x as f64 / sf, s.width as f64 / sf),
+                _ => return,
+            },
+            None => return,
+        };
         let threshold = 28.0;
-        let edge = if min_x <= FLOAT_MARGIN + threshold {
+        let edge = if win_x <= FLOAT_MARGIN + threshold {
             Some("left")
-        } else if max_x >= screen_w - FLOAT_MARGIN - threshold {
+        } else if win_x + w >= screen_w - FLOAT_MARGIN - threshold {
             Some("right")
         } else {
             None
@@ -1352,20 +1183,12 @@ fn schedule_dock_check(app: &AppHandle) {
                 cfg.edge = edge.to_string();
                 save_float_config(&app2, &cfg);
             }
+            rt.docked.store(true, Ordering::Relaxed);
             set_float_mode(&app2, "strip");
-        } else {
-            if let Some(win) = app2.get_webview_window("float") {
-                if let Ok(pos) = win.outer_position() {
-                    let mut cfg = rt.config.lock().unwrap();
-                    cfg.x = Some(pos.x as f64 / sf);
-                    cfg.y = Some(pos.y as f64 / sf);
-                    cfg.y = cfg.y.map(|y| y.clamp(0.0, (screen_h - FLOAT_H * cfg.scale).max(0.0)));
-                    save_float_config(&app2, &cfg);
-                }
-            }
         }
     });
 }
+
 
 fn show_settings(app: &AppHandle) {
     if let Some(w) = app.get_webview_window("settings") {
@@ -1420,11 +1243,9 @@ fn main() {
             set_float_config,
             reset_float_position,
             set_float_visible,
-            sync_float_windows,
+            float_sync_sessions,
             float_click,
-            float_hover_enter,
-            float_hover_leave,
-            float_restore_stack,
+            float_set_state,
             float_status_changed,
             float_open_session
         ])
@@ -1437,7 +1258,7 @@ fn main() {
             // 而 Windows 下在同步命令/事件回调里创建 webview 会死锁。
             {
                 let scale = float_scale(app.handle());
-                let _ = ensure_strip_window(app.handle(), scale);
+                let _ = ensure_float_window(app.handle(), scale);
             }
             let action_app = app.handle().clone();
             let _ = app.handle().notification().on_action(move |action| {
@@ -1569,14 +1390,13 @@ fn main() {
             let label = window.label();
             if let WindowEvent::CloseRequested { api, .. } = event {
                 if label == "main" || label == "float" || label == "settings"
-                    || label == "float_strip" || label.starts_with("float_s_")
                 {
                     api.prevent_close();
                     let _ = window.hide();
                 }
                 return;
             }
-            if label == "float" || label.starts_with("float_s_") {
+            if label == "float" {
                 match event {
                     WindowEvent::Moved(pos) => {
                         handle_float_moved(window.app_handle(), label, pos.clone());
