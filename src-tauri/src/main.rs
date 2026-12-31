@@ -13,7 +13,7 @@ use std::time::Duration;
 use tauri::menu::{Menu, MenuItem, PredefinedMenuItem};
 use tauri::tray::{MouseButton, MouseButtonState, TrayIconBuilder, TrayIconEvent};
 use tauri::{
-    AppHandle, Emitter, LogicalPosition, LogicalSize, Manager, PhysicalPosition, State,
+    AppHandle, Emitter, Manager, PhysicalPosition, PhysicalSize, State,
     WebviewUrl, WebviewWindowBuilder, WindowEvent,
 };
 use tauri_plugin_autostart::ManagerExt as AutostartExt;
@@ -857,12 +857,18 @@ fn url_encode(s: &str) -> String {
     out
 }
 
-fn monitor_size(app: &AppHandle) -> (f64, f64, f64) {
-    if let Ok(Some(m)) = app.primary_monitor() {
-        let sf = m.scale_factor();
-        return (m.size().width as f64 / sf, m.size().height as f64 / sf, sf);
+/// 当前悬浮窗所在显示器的物理几何：(x, y, w, h, scale_factor)
+fn monitor_geom(app: &AppHandle, win: Option<&tauri::WebviewWindow>) -> (f64, f64, f64, f64, f64) {
+    let m = win
+        .and_then(|w| w.current_monitor().ok().flatten())
+        .or_else(|| win.and_then(|w| w.primary_monitor().ok().flatten()))
+        .or_else(|| app.primary_monitor().ok().flatten());
+    if let Some(m) = m {
+        let p = m.position();
+        let s = m.size();
+        return (p.x as f64, p.y as f64, s.width as f64, s.height as f64, m.scale_factor());
     }
-    (1920.0, 1080.0, 1.0)
+    (0.0, 0.0, 1920.0, 1080.0, 1.0)
 }
 
 fn float_scale(app: &AppHandle) -> f64 {
@@ -923,24 +929,27 @@ fn layout_float(app: &AppHandle) {
     let cfg = rt.config.lock().unwrap().clone();
     let n = rt.sessions.lock().unwrap().len();
     let scale = cfg.scale.clamp(0.7, 1.5);
-    let (w, h) = float_window_size(&mode, n, scale);
-    let (screen_w, screen_h, _sf) = monitor_size(app);
+    let (w_l, h_l) = float_window_size(&mode, n, scale);
+    let (mx, my, mw, mh, sf) = monitor_geom(app, Some(&win));
+    let w = w_l * sf;
+    let h = h_l * sf;
+    let margin = FLOAT_MARGIN * sf;
     let docked = rt.docked.load(Ordering::Relaxed);
     let mut x = if docked {
         if cfg.edge == "left" {
-            FLOAT_MARGIN
+            mx + margin
         } else {
-            (screen_w - w - FLOAT_MARGIN).max(0.0)
+            mx + (mw - w - margin).max(0.0)
         }
     } else {
-        cfg.x.unwrap_or(((screen_w - w) / 2.0).max(0.0))
+        cfg.x.unwrap_or(mx + ((mw - w) / 2.0).max(0.0))
     };
-    let mut y = cfg.y.unwrap_or(((screen_h - h) / 2.0).max(0.0));
-    x = x.clamp(0.0, (screen_w - w).max(0.0));
-    y = y.clamp(0.0, (screen_h - h).max(0.0));
+    let mut y = cfg.y.unwrap_or(my + ((mh - h) / 2.0).max(0.0));
+    x = x.clamp(mx, mx + (mw - w).max(0.0));
+    y = y.clamp(my, my + (mh - h).max(0.0));
     rt.syncing.store(true, Ordering::Relaxed);
-    let _ = win.set_size(LogicalSize::new(w, h));
-    let _ = win.set_position(LogicalPosition::new(x, y));
+    let _ = win.set_size(PhysicalSize::new(w.round() as u32, h.round() as u32));
+    let _ = win.set_position(PhysicalPosition::new(x.round() as i32, y.round() as i32));
     let _ = win.show();
     let app2 = app.clone();
     thread::spawn(move || {
@@ -1148,14 +1157,15 @@ fn handle_float_blur(app: &AppHandle) {
 fn handle_float_moved(app: &AppHandle, _label: &str, pos: PhysicalPosition<i32>) {
     let rt = app.state::<FloatRuntime>();
     if rt.syncing.load(Ordering::Relaxed) { return; }
-    let (_sw, screen_h, sf) = monitor_size(app);
-    let x = pos.x as f64 / sf;
-    let y = pos.y as f64 / sf;
+    let win_ref = app.get_webview_window("float");
+    let (mx, my, _mw, mh, sf) = monitor_geom(app, win_ref.as_ref());
+    let x = pos.x as f64;
+    let y = pos.y as f64;
     {
         let mut cfg = rt.config.lock().unwrap();
-        let max_y = (screen_h - FLOAT_H * cfg.scale).max(0.0);
-        cfg.x = Some(x);
-        cfg.y = Some(y.clamp(0.0, max_y));
+        let max_y = my + (mh - FLOAT_H * cfg.scale * sf).max(0.0);
+        cfg.x = Some(x.max(mx));
+        cfg.y = Some(y.clamp(my, max_y));
         save_float_config(app, &cfg);
     }
     rt.docked.store(false, Ordering::Relaxed);
@@ -1166,18 +1176,20 @@ fn handle_float_moved(app: &AppHandle, _label: &str, pos: PhysicalPosition<i32>)
         let rt = app2.state::<FloatRuntime>();
         if rt.drag_seq.load(Ordering::Relaxed) != seq { return; }
         if !rt.visible.load(Ordering::Relaxed) { return; }
-        let (screen_w, _sh, sf) = monitor_size(&app2);
-        let (win_x, w) = match app2.get_webview_window("float") {
-            Some(win) => match (win.outer_position(), win.outer_size()) {
-                (Ok(p), Ok(s)) => (p.x as f64 / sf, s.width as f64 / sf),
-                _ => return,
-            },
+        let (win_x, w, mx, mw, sf) = match app2.get_webview_window("float") {
+            Some(win) => {
+                let (mx, _my, mw, _mh, sf) = monitor_geom(&app2, Some(&win));
+                match (win.outer_position(), win.outer_size()) {
+                    (Ok(p), Ok(s)) => (p.x as f64, s.width as f64, mx, mw, sf),
+                    _ => return,
+                }
+            }
             None => return,
         };
-        let threshold = 28.0;
-        let edge = if win_x <= FLOAT_MARGIN + threshold {
+        let threshold = 28.0 * sf;
+        let edge = if win_x <= mx + FLOAT_MARGIN * sf + threshold {
             Some("left")
-        } else if win_x + w >= screen_w - FLOAT_MARGIN - threshold {
+        } else if win_x + w >= mx + mw - FLOAT_MARGIN * sf - threshold {
             Some("right")
         } else {
             None
