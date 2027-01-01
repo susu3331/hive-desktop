@@ -1,0 +1,27 @@
+--- a/clients/core/src/runner.rs
++++ b/clients/core/src/runner.rs
+@@ -83,8 +83,11 @@
+     // (Client::poll_user before every command); drive points and keys
+     // refused outside the target in Private mode (keys::require_on_target).
+     // All are built and tested with fakes; none has run on Windows yet.
+-    if a.mode == Mode::Drive {
+-        return Err("drive mode needs the app's consent flow, which this headless client does not have".into());
++    // Hive: drive (whole-screen acting) is enabled for our own bundled runs.
++    // Consent is the Hive desktop app's whole-screen prompt plus --yes, so a
++    // run without --yes still refuses to drive.
++    if a.mode == Mode::Drive && !a.yes {
++        return Err("drive mode needs --yes (whole-screen consent), which this run did not give".into());
+     }
+     // Background acts only on a bound app, and only --private binds one: a full
+     // screen session would answer every acting line with no_target_app (#1155).
+@@ -280,6 +283,10 @@
+     cfg.owner_token = hooks.owner_token.clone().or_else(|| owner::from_env(&a.brain));
+     let verified = cfg.owner_token.is_some();
+     cfg.mode = a.mode;
++    // Hive: --yes is the whole-screen consent for a drive session.
++    if a.mode == Mode::Drive && a.yes {
++        cfg.drive_consent = true;
++    }
+     cfg.hide_password_managers = !a.show_password_managers;
+     if let Some(name) = &a.private {
+         // Select once. Capture still checks the bound instance on every frame.

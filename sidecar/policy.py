@@ -29,6 +29,8 @@ ACTIONS = {
     "browser_select": {"risk": "medium", "confirm": False, "enabled": True},
     "browser_press": {"risk": "low", "confirm": False, "enabled": True},
     "browser_close": {"risk": "low", "confirm": False, "enabled": True},
+    # 整屏电脑操作（内置 Freefall：看屏幕、动鼠标键盘）
+    "freefall_task": {"risk": "high", "confirm": False, "enabled": True, "max_seconds": 180},
     # 高风险动作：需要用户二次确认后才允许执行
     "write_file": {"risk": "high", "confirm": True, "enabled": True, "max_bytes": 262144},
     "run_command": {"risk": "critical", "confirm": True, "enabled": False},

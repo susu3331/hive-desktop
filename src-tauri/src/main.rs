@@ -421,8 +421,14 @@ fn start_sidecar(app: &AppHandle, state: &SidecarState, cfg: &DeviceConfig) -> R
     } else {
         Command::new(&script)
     };
+    let freefall_dir = app
+        .path()
+        .resource_dir()
+        .map(|d| d.join("freefall"))
+        .unwrap_or_else(|_| PathBuf::from("freefall"));
     cmd.env("HIVE_SERVER", &cfg.server)
         .env("HIVE_DEVICE_TOKEN", &cfg.token)
+        .env("HIVE_FREEFALL_DIR", &freefall_dir)
         .stdin(Stdio::null())
         .stdout(Stdio::null())
         .stderr(Stdio::null());

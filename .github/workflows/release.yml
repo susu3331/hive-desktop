@@ -23,7 +23,7 @@ jobs:
       - name: Setup Python
         uses: actions/setup-python@v5
         with:
-          python-version: '3.12'
+          python-version: '3.13'
 
       - name: Install npm dependencies
         run: npm install
@@ -35,6 +35,10 @@ jobs:
           python -m pip install -r requirements.txt pyinstaller paramiko
           python -m PyInstaller --clean --noconfirm device_agent.spec
           if (!(Test-Path "dist/device_agent.exe")) { throw "device_agent.exe not found" }
+
+      - name: Build bundled Freefall
+        shell: pwsh
+        run: pwsh scripts/build_freefall.ps1 -HostPython python
 
       - name: Build Tauri app
         shell: pwsh

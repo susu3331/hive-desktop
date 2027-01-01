@@ -4,3 +4,5 @@ src-tauri/gen/
 sidecar/dist/
 sidecar/__pycache__/
 updater.key
+.freefall-build/
+src-tauri/freefall/

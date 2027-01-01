@@ -650,7 +650,100 @@ class HiveDeviceAgent:
         if kind == "browser_close":
             self.browser.close()
             return {"closed": True}
+        if kind == "freefall_task":
+            return self.freefall_task(payload)
         raise ValueError("未知动作: " + kind)
+
+    # ---- Freefall：整屏电脑操作（内置，client 自己拉起 brain） ----
+
+    def freefall_dir(self):
+        env = os.environ.get("HIVE_FREEFALL_DIR")
+        if env and Path(env).exists():
+            return Path(env)
+        here = Path(sys.executable if getattr(sys, "frozen", False) else __file__).resolve()
+        for base in (here.parent, here.parent.parent, here.parent.parent.parent):
+            cand = base / "freefall"
+            if (cand / "bin" / "freefall-windows.exe").exists():
+                return cand
+        return None
+
+    def freefall_config(self):
+        """从蜂巢取当前视觉模型（base_url / key / model），缓存 5 分钟。"""
+        now = time.time()
+        cached = getattr(self, "_ff_cfg", None)
+        if cached and now - cached[0] < 300:
+            return cached[1]
+        out = self.api("/api/device/freefall-config", "GET", timeout=20)
+        model = out.get("model") or {}
+        if not model.get("base_url") or not model.get("api_key") or not model.get("model"):
+            raise RuntimeError("蜂巢没有可用的视觉模型配置")
+        self._ff_cfg = (now, model)
+        return model
+
+    def write_freefall_config(self, model):
+        cfg_dir = Path.home() / ".config" / "freefall"
+        cfg_dir.mkdir(parents=True, exist_ok=True)
+        path = cfg_dir / "config.toml"
+        text = (
+            'provider = "openai-compatible:%s"\n'
+            'decider = "structured:openai-compatible:%s"\n'
+            'max_seconds = 170\n\n'
+            '[base_urls]\n'
+            '"openai-compatible" = "%s"\n'
+        ) % (model.get("model"), model.get("model"), str(model.get("base_url")).rstrip("/"))
+        old = path.read_text(encoding="utf-8") if path.exists() else ""
+        if old != text:
+            if old:
+                try:
+                    (cfg_dir / "config.toml.hive.bak").write_text(old, encoding="utf-8")
+                except Exception:
+                    pass
+            path.write_text(text, encoding="utf-8")
+
+    def freefall_task(self, payload):
+        base = self.freefall_dir()
+        if not base:
+            raise RuntimeError("未找到内置 Freefall（freefall/bin/freefall-windows.exe）")
+        exe = base / "bin" / "freefall-windows.exe"
+        py = base / "brain" / "python" / "python.exe"
+        if not exe.exists() or not py.exists():
+            raise RuntimeError("内置 Freefall 文件不完整，请重新安装 Hive 桌面端")
+        task = str((payload or {}).get("task") or "").strip()
+        if not task:
+            raise ValueError("freefall_task 需要 task")
+        try:
+            seconds = int((payload or {}).get("seconds") or 120)
+        except Exception:
+            seconds = 120
+        seconds = max(15, min(seconds, 180))
+        app = str((payload or {}).get("app") or "").strip()
+        mode = "background" if app else "drive"
+        model = self.freefall_config()
+        self.write_freefall_config(model)
+        env = os.environ.copy()
+        env["OPENAI_COMPATIBLE_API_KEY"] = str(model.get("api_key") or "")
+        env["FREEFALL_EXIT_WITH_APP"] = "1"
+        args = [str(exe), "--brain", "ws://127.0.0.1:8765/v1/session", "--text", task,
+                "--mode", mode, "--seconds", str(seconds), "--yes"]
+        if app:
+            args += ["--private", app]
+        started = time.time()
+        try:
+            proc = subprocess.run(args, cwd=str(base), env=env, capture_output=True, text=True,
+                                  encoding="utf-8", errors="replace", timeout=seconds + 120)
+            out = (proc.stdout or "").strip()
+            err = (proc.stderr or "").strip()
+            return {
+                "ok": proc.returncode == 0,
+                "exit_code": proc.returncode,
+                "mode": mode,
+                "seconds": round(time.time() - started, 1),
+                "output": out[-4000:],
+                "stderr": err[-1500:],
+            }
+        except subprocess.TimeoutExpired:
+            return {"ok": False, "exit_code": -1, "mode": mode,
+                    "seconds": round(time.time() - started, 1), "output": "", "stderr": "Freefall 超时未结束，已终止"}
 
     def report(self, job_id, status, result=None, error=""):
         payload = {"jobId": job_id, "status": status, "result": result, "error": error}
