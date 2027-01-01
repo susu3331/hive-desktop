@@ -48,7 +48,7 @@ if ($LASTEXITCODE -ne 0) { throw "could not extract the Freefall archive" }
 $Patch = Join-Path $Root "patches\freefall-$FreefallVersion.patch"
 if (Test-Path -LiteralPath $Patch) {
   git -C $Src init -q
-  git -C $Src apply $Patch
+  git -C $Src -c core.autocrlf=false -c core.safecrlf=false apply --whitespace=nowarn $Patch
   if ($LASTEXITCODE -ne 0) { throw "patches\freefall-$FreefallVersion.patch did not apply" }
   Write-Host "    patch applied: patches\freefall-$FreefallVersion.patch"
 }
