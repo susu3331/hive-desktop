@@ -1,6 +1,6 @@
 [package]
 name = "hive-desktop"
-version = "0.2.9"
+version = "0.3.0"
 description = "Hive desktop shell"
 authors = ["Hive"]
 edition = "2021"

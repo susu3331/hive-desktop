@@ -1,3 +1,4 @@
+import hashlib
 import json
 import os
 import sys
@@ -38,6 +39,22 @@ def main() -> int:
     latest = root / "latest.json"
     latest.write_text(json.dumps(manifest, ensure_ascii=False, indent=2), encoding="utf-8")
 
+    # sidecar 也随桌面端一起发布：版本号跟桌面端一致，避免 app_data 里的旧副本
+    # 把升级后的能力列表盖回去。
+    sidecar_exe = root / "sidecar" / "dist" / "device_agent.exe"
+    sidecar_manifest = root / "sidecar.json"
+    if sidecar_exe.exists():
+        digest = hashlib.sha256(sidecar_exe.read_bytes()).hexdigest()
+        sidecar_manifest.write_text(json.dumps({
+            "version": version,
+            "url": "/desktop/device_agent.exe",
+            "sha256": digest,
+            "notes": f"Hive desktop {version} 的本地执行器",
+        }, ensure_ascii=False, indent=2), encoding="utf-8")
+    else:
+        print("sidecar exe not found, skip sidecar manifest:", sidecar_exe)
+        sidecar_manifest = None
+
     host = os.environ.get("HIVE_SSH_HOST", "60.204.204.95")
     user = os.environ.get("HIVE_SSH_USER", "root")
     password = os.environ.get("HIVE_SSH_PASSWORD", "")
@@ -56,11 +73,15 @@ def main() -> int:
     )
     stdout.read()
 
-    for local, remote_name in [
+    uploads = [
         (installer, installer.name),
         (sig_path, sig_path.name),
         (latest, "latest.json"),
-    ]:
+    ]
+    if sidecar_manifest is not None:
+        uploads.append((sidecar_exe, "device_agent.exe"))
+        uploads.append((sidecar_manifest, "sidecar.json"))
+    for local, remote_name in uploads:
         remote = f"{remote_dir}/{remote_name}"
         tmp = remote + ".new"
         sftp.put(str(local), tmp)

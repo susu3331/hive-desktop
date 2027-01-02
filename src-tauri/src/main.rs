@@ -366,10 +366,24 @@ fn read_device_config(app: &AppHandle) -> DeviceConfig {
     cfg
 }
 
+fn app_version_string(app: &AppHandle) -> String {
+    app.package_info().version.to_string()
+}
+
+/// 0.1.3 时代把下载的 sidecar 放在 app_data 里并优先使用，导致桌面端升级后
+/// 一直跑旧 sidecar（能力列表里看不到新动作）。现在只有 app_data 里那份
+/// 版本号与桌面端一致（= 本次安装/更新下发的）才优先，否则用安装包自带的。
+fn downloaded_sidecar_is_current(app: &AppHandle) -> bool {
+    let exe = sidecar_update_dir(app).join("device_agent.exe");
+    exe.exists() && read_sidecar_version(app) == app_version_string(app)
+}
+
 fn find_sidecar(app: &AppHandle) -> Option<PathBuf> {
     let mut candidates: Vec<PathBuf> = Vec::new();
-    if let Ok(dir) = app.path().app_data_dir() {
-        candidates.push(dir.join("sidecar").join("device_agent.exe"));
+    let downloaded = sidecar_update_dir(app).join("device_agent.exe");
+    let current_download = downloaded_sidecar_is_current(app);
+    if current_download {
+        candidates.push(downloaded.clone());
     }
     if let Ok(dir) = app.path().resource_dir() {
         candidates.push(dir.join("sidecar").join("device_agent.exe"));
@@ -385,6 +399,9 @@ fn find_sidecar(app: &AppHandle) -> Option<PathBuf> {
         candidates.push(dir.join("sidecar").join("device_agent.py"));
         candidates.push(dir.join("..").join("sidecar").join("device_agent.py"));
         candidates.push(dir.join("..").join("..").join("desktop").join("sidecar").join("device_agent.py"));
+    }
+    if !current_download {
+        candidates.push(downloaded);
     }
     candidates.into_iter().find(|p| p.exists())
 }
@@ -617,7 +634,11 @@ fn restart_sidecar(app: AppHandle, state: State<SidecarState>) -> Result<bool, S
 
 #[tauri::command]
 fn sidecar_version(app: AppHandle) -> String {
-    read_sidecar_version(&app)
+    if downloaded_sidecar_is_current(&app) {
+        read_sidecar_version(&app)
+    } else {
+        app_version_string(&app)
+    }
 }
 
 #[tauri::command]
