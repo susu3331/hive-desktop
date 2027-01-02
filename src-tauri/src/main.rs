@@ -429,6 +429,7 @@ fn start_sidecar(app: &AppHandle, state: &SidecarState, cfg: &DeviceConfig) -> R
     cmd.env("HIVE_SERVER", &cfg.server)
         .env("HIVE_DEVICE_TOKEN", &cfg.token)
         .env("HIVE_FREEFALL_DIR", &freefall_dir)
+        .env("HIVE_APP_VERSION", env!("CARGO_PKG_VERSION"))
         .stdin(Stdio::null())
         .stdout(Stdio::null())
         .stderr(Stdio::null());

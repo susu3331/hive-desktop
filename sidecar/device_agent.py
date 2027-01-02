@@ -34,7 +34,7 @@ from policy import check_confirmation, enabled_actions, get_action, resolve_path
 
 import websocket
 
-VERSION = "0.1.3"
+VERSION = os.environ.get("HIVE_APP_VERSION") or "0.0.0"
 CAPABILITIES = enabled_actions()
 
 APP_ALIASES = {
